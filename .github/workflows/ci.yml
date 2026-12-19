@@ -17,13 +17,17 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  # Clippy and the tests in parallel on each OS, each on its own runner. They compile different
+  # artifacts (clippy only checks), so in one job the workspace was compiled twice in a row. Each
+  # task keeps its own cache for the same reason.
   rust:
-    name: rust (${{ matrix.os }})
+    name: rust ${{ matrix.task }} (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
         # The desktop builds these crates on Windows and Linux; the server on Linux.
         os: [ubuntu-24.04, windows-latest]
+        task: [clippy, test]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
@@ -35,18 +39,21 @@ jobs:
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           toolchain: stable
-          components: rustfmt, clippy
+          components: ${{ matrix.task == 'clippy' && 'rustfmt, clippy' || '' }}
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          shared-key: ${{ matrix.task }}-${{ runner.os }}
           save-if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
 
       - name: cargo fmt
-        if: runner.os == 'Linux'
+        if: matrix.task == 'clippy' && runner.os == 'Linux'
         run: cargo fmt --all --check
 
       - name: cargo clippy
+        if: matrix.task == 'clippy'
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
       - name: cargo test
+        if: matrix.task == 'test'
         run: cargo test --workspace --locked
