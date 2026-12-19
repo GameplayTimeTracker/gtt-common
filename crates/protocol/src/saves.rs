@@ -12,10 +12,11 @@
 //! [ADR 0061]: ../../../docs/decisions/0061-uploads-the-blob-store-and-quotas.md
 //! [ADR 0062]: ../../../docs/decisions/0062-snapshots-retention-trash-and-blob-gc.md
 
-use std::{collections::HashSet, fmt, str::FromStr};
+use std::{fmt, str::FromStr};
 
 use serde::{Deserialize, Serialize};
 use specta::{Type, Types, datatype::DataType};
+use unicode_normalization::UnicodeNormalization;
 use uuid::Uuid;
 
 use crate::{SESSION_FUTURE_SLACK_SECONDS, SESSION_MIN_STARTED_AT, WireTime};
@@ -426,10 +427,28 @@ pub struct TrashedSnapshot {
     pub purge_at: WireTime,
 }
 
-/// `GET /api/v1/snapshots/trash` (cookie): every snapshot in the user's trash.
+/// The query of `GET /api/v1/snapshots/trash`: the user's trash, one page at a time.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(deny_unknown_fields)]
+pub struct TrashListQuery {
+    /// The `next_before` of the previous page. Opaque: the client passes it back unchanged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[specta(optional)]
+    pub before: Option<String>,
+    /// 1 to [`SNAPSHOT_LIST_MAX_LIMIT`]; [`SNAPSHOT_LIST_DEFAULT_LIMIT`] when missing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[specta(optional)]
+    pub limit: Option<u32>,
+}
+
+/// `GET /api/v1/snapshots/trash` (cookie): one page of the snapshots in the user's trash ([`TrashListQuery`]).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 pub struct TrashList {
     pub snapshots: Vec<TrashedSnapshot>,
+    /// The `before` of the next page; absent on the last page.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[specta(optional)]
+    pub next_before: Option<String>,
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -727,7 +746,8 @@ pub enum ManifestProblem {
     TooManyFiles,
     /// A path breaks [`validate_snapshot_path`].
     PathInvalid,
-    /// Two paths are equal or differ only in case, or a file's path is a folder of another file's path.
+    /// Two paths are equal or differ only in case or Unicode normalization, or a file's path is a folder of another
+    /// file's path.
     PathConflict,
     /// A size other than the blob's. Only the server checks it: it needs the blobs.
     SizeMismatch,
@@ -779,7 +799,10 @@ pub struct InvalidManifestDetails {
 // ---------------------------------------------------------------------------------------------------------------------
 
 /// Why a snapshot path breaks the rules of [`validate_snapshot_path`].
+///
+/// Non-exhaustive since 0.2.1, which added [`PathProblem::LookAlikeTraversal`]: a `match` needs a `_` arm.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum PathProblem {
     /// The path is empty.
     Empty,
@@ -801,6 +824,34 @@ pub enum PathProblem {
     TrailingDotOrSpace,
     /// A segment is a Windows device name, with or without an extension.
     DeviceName,
+    /// A segment that a Windows "best-fit" conversion turns into a `.` or `..` component, a `:`, or a leading
+    /// separator; see [`validate_snapshot_path`].
+    LookAlikeTraversal,
+}
+
+/// The look-alikes of `/`, `\`, `.` and `:` that Windows' "best-fit" mapping turns into the ASCII character when a
+/// program converts a name to an ANSI code page (the "WorstFit" research, DEVCORE, 2025). An extractor that
+/// does so writes `a／..／b` as `a/../b`.
+const BEST_FIT_LOOK_ALIKES: &[(char, char)] = &[
+    ('\u{ff0f}', '/'),  // FULLWIDTH SOLIDUS
+    ('\u{2044}', '/'),  // FRACTION SLASH
+    ('\u{2215}', '/'),  // DIVISION SLASH
+    ('\u{ff3c}', '\\'), // FULLWIDTH REVERSE SOLIDUS
+    ('\u{2216}', '\\'), // SET MINUS
+    ('\u{29f5}', '\\'), // REVERSE SOLIDUS OPERATOR
+    ('\u{fe68}', '\\'), // SMALL REVERSE SOLIDUS
+    ('\u{ff0e}', '.'),  // FULLWIDTH FULL STOP
+    ('\u{2024}', '.'),  // ONE DOT LEADER
+    ('\u{ff1a}', ':'),  // FULLWIDTH COLON
+    ('\u{a789}', ':'),  // MODIFIER LETTER COLON
+];
+
+/// The ASCII character that best-fit mapping turns a look-alike into, if `c` is one of [`BEST_FIT_LOOK_ALIKES`].
+fn best_fit(c: char) -> Option<char> {
+    BEST_FIT_LOOK_ALIKES
+        .iter()
+        .find(|&&(look_alike, _)| look_alike == c)
+        .map(|&(_, ascii)| ascii)
 }
 
 /// The Windows device names without a number, in upper case. `CONIN$` and `CONOUT$` are devices on current Windows
@@ -822,6 +873,15 @@ const DEVICE_NAMES: &[&str] = &["CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"]
 ///   also `CONIN$`, `CONOUT$` and `COM`/`LPT` with the superscript digits `¹ ² ³`, which Windows reads as devices
 ///   too. A segment is a device name when the part before its first dot, without trailing spaces, is one, in any
 ///   ASCII case: `con`, `Aux.txt`, `COM1 .log`, `lpt¹.x`. This is the desktop's detection.
+///
+/// - has no segment that best-fit mapping turns into a traversal ([`PathProblem::LookAlikeTraversal`]). Some
+///   Windows extractors convert names to the ANSI code page with "best-fit" mapping ("WorstFit"), which turns
+///   look-alikes into ASCII: `／` (U+FF0F), `⁄` (U+2044) and `∕` (U+2215) into `/`; `＼` (U+FF3C), `∖` (U+2216),
+///   `⧵` (U+29F5) and `﹨` (U+FE68) into `\`; `．` (U+FF0E) and `․` (U+2024) into `.`; `：` (U+FF1A) and `꞉`
+///   (U+A789) into `:`. Japanese names use the full-width slashes, so the characters themselves are allowed. The
+///   rule maps each segment, splits the result on `/` and `\`, and refuses the segment when a component is `.` or
+///   `..`, when the result holds a `:`, or when it starts with `/` or `\`: `．．`, `a／..／b` and `ａ：b` are refused,
+///   `セーブ／1.sav` and `x＼y` pass.
 ///
 /// The desktop's own walk and restore add two rules that the server does not have: no `< > " | ? *`, and no `COM0`
 /// or `LPT0`. A path that the desktop accepts therefore always passes here.
@@ -863,36 +923,67 @@ fn check_segment(segment: &str) -> Result<(), PathProblem> {
     if segment == "." || segment == ".." {
         return Err(PathProblem::DotSegment);
     }
-    if segment.ends_with(['.', ' ']) {
+    if matches!(segment.as_bytes().last(), Some(b'.' | b' ')) {
         return Err(PathProblem::TrailingDotOrSpace);
     }
     if is_device_name(segment) {
         return Err(PathProblem::DeviceName);
     }
+    if is_look_alike_traversal(segment) {
+        return Err(PathProblem::LookAlikeTraversal);
+    }
     Ok(())
+}
+
+/// Whether best-fit mapping turns the segment into a `.` or `..` component, a `:` or a leading separator. The
+/// segment holds no ASCII `/`, `\` or `:` (the earlier rules refuse them), so only the look-alikes can make one.
+fn is_look_alike_traversal(segment: &str) -> bool {
+    // Every look-alike is outside ASCII.
+    if segment.is_ascii() || !segment.chars().any(|c| best_fit(c).is_some()) {
+        return false;
+    }
+    let mapped: String = segment.chars().map(|c| best_fit(c).unwrap_or(c)).collect();
+    mapped.contains(':')
+        || mapped.starts_with(['/', '\\'])
+        || mapped
+            .split(['/', '\\'])
+            .any(|component| component == "." || component == "..")
 }
 
 /// Whether Windows reads the segment as a device: the part before the first dot, without trailing spaces, is a
 /// device name in any ASCII case.
 fn is_device_name(segment: &str) -> bool {
-    let base = segment
-        .split('.')
-        .next()
-        .unwrap_or(segment)
-        .trim_end_matches(' ')
-        .to_ascii_uppercase();
-    if DEVICE_NAMES.contains(&base.as_str()) {
+    // On bytes, without allocating: a manifest has up to 100 000 paths of up to 512 segments each. The non-ASCII
+    // bytes of a superscript digit compare as they are, as with `to_ascii_uppercase`.
+    let bytes = segment.as_bytes();
+    let mut base = match bytes.iter().position(|&b| b == b'.') {
+        Some(dot) => &bytes[..dot],
+        None => bytes,
+    };
+    while let [rest @ .., b' '] = base {
+        base = rest;
+    }
+    // The device names are 3 (`CON`) to 7 (`CONOUT$`) bytes long.
+    if !(3..=7).contains(&base.len()) {
+        return false;
+    }
+    let mut upper = [0_u8; 7];
+    let upper = &mut upper[..base.len()];
+    upper.copy_from_slice(base);
+    upper.make_ascii_uppercase();
+    let upper: &[u8] = upper;
+    if DEVICE_NAMES.iter().any(|name| name.as_bytes() == upper) {
         return true;
     }
-    let numbered = base
-        .strip_prefix("COM")
-        .or_else(|| base.strip_prefix("LPT"));
+    let numbered = upper
+        .strip_prefix(b"COM")
+        .or_else(|| upper.strip_prefix(b"LPT"));
     // COM1 to COM9 and LPT1 to LPT9, and the superscript digits ¹, ² and ³ that Windows reads as 1, 2 and 3.
     // `COM0` and `LPT0` are not in cloud.md's list; the desktop refuses them on its own.
     numbered.is_some_and(|digit| {
         matches!(
             digit,
-            "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "\u{b9}" | "\u{b2}" | "\u{b3}"
+            [b'1'..=b'9'] | [0xc2, 0xb9] | [0xc2, 0xb2] | [0xc2, 0xb3]
         )
     })
 }
@@ -900,14 +991,18 @@ fn is_device_name(segment: &str) -> bool {
 /// The manifest checks that need no blobs, in this order: the file count, `created_at` (at most
 /// [`SNAPSHOT_FUTURE_SLACK_SECONDS`] ahead of `now`, not before [`SNAPSHOT_MIN_CREATED_AT`]), then each file in
 /// order: its path ([`validate_snapshot_path`]), then whether it conflicts with an earlier path. The `index` is
-/// that of the first bad file.
+/// that of the first bad file: of two conflicting files, the later one in `files`.
 ///
-/// Two paths conflict when they are equal after case folding, because the snapshot must restore on Windows, whose
-/// names ignore case; or when one path, folded, is a folder of the other (`save` and `Save/slot1`), because no file
-/// system holds a file and a folder of one name. The folding is Rust's full Unicode lower-casing
-/// ([`str::to_lowercase`]), as the desktop's. Windows folds with its own upper-case table, one character at a time;
-/// lower-casing treats a few more pairs as equal (`ß` and `ẞ`, `k` and the Kelvin sign), which only refuses
-/// manifests that a real save folder does not produce.
+/// Two paths conflict when they are equal after folding, because the snapshot must restore on Windows, whose names
+/// ignore case, and on macOS, whose names ignore Unicode normalization; or when one path, folded, is a folder of
+/// the other (`save` and `Save/slot1`), because no file system holds a file and a folder of one name. The folding
+/// is canonical decomposition (NFD), then Rust's full Unicode lower-casing ([`str::to_lowercase`]), as the
+/// desktop's, then composition (NFC): `é` (U+00E9) and `e` + U+0301 are one name. Windows folds case with its own
+/// upper-case table, one character at a time; lower-casing treats a few more pairs as equal (`ß` and `ẞ`, `k` and
+/// the Kelvin sign), which only refuses manifests that a real save folder does not produce.
+///
+/// The check takes O(total path bytes) memory and O(n log n) comparisons: it sorts the folded paths, so a path's
+/// folders come right before it.
 ///
 /// `size_mismatch` needs the blobs: only the server checks it, after this.
 ///
@@ -935,30 +1030,84 @@ pub fn check_manifest(
         return Err(fail(ManifestProblem::CreatedAtTooOld, None));
     }
 
-    // The folded paths of the files so far, and of every folder above them.
-    let mut file_keys: HashSet<String> = HashSet::with_capacity(files.len());
-    let mut folder_keys: HashSet<String> = HashSet::new();
-    for (index, file) in files.iter().enumerate() {
-        if validate_snapshot_path(&file.path).is_err() {
-            return Err(fail(ManifestProblem::PathInvalid, Some(index)));
-        }
-        let key = file.path.to_lowercase();
-        let folders: Vec<&str> = key
-            .match_indices('/')
-            .map(|(slash, _)| &key[..slash])
-            .collect();
-        let conflict = file_keys.contains(&key)
-            || folder_keys.contains(&key)
-            || folders.iter().any(|folder| file_keys.contains(*folder));
-        if conflict {
-            return Err(fail(ManifestProblem::PathConflict, Some(index)));
-        }
-        for folder in folders {
-            folder_keys.insert(folder.to_owned());
-        }
-        file_keys.insert(key);
+    // Every file before the first invalid path is valid; a conflict among them comes first, as it is at a smaller
+    // index. Conflicts with or after the invalid path do not matter.
+    let invalid = files
+        .iter()
+        .position(|file| validate_snapshot_path(&file.path).is_err());
+    let valid = &files[..invalid.unwrap_or(files.len())];
+    if let Some(index) = first_conflict(valid) {
+        return Err(fail(ManifestProblem::PathConflict, Some(index)));
     }
-    Ok(())
+    match invalid {
+        Some(index) => Err(fail(ManifestProblem::PathInvalid, Some(index))),
+        None => Ok(()),
+    }
+}
+
+/// The folded key of a valid path (see [`check_manifest`]), as bytes with each `/` replaced by NUL. A valid path
+/// holds no NUL, and folding adds no `/` or NUL, so NUL marks the separators only; being the smallest byte, it sorts
+/// every `K/…` right after `K` and before every `K-…` or `K.…`.
+fn folded_key(path: &str) -> Vec<u8> {
+    let folded = if path.is_ascii() {
+        // NFD and NFC leave ASCII alone; its full lower-casing is the ASCII one.
+        path.to_ascii_lowercase()
+    } else {
+        let lower = path.nfd().collect::<String>().to_lowercase();
+        lower.nfc().collect()
+    };
+    let mut key = folded.into_bytes();
+    for byte in &mut key {
+        if *byte == b'/' {
+            *byte = 0;
+        }
+    }
+    key
+}
+
+/// Whether `folder` is `key` or one of its folders. Both are [`folded_key`]s.
+fn is_self_or_folder(folder: &[u8], key: &[u8]) -> bool {
+    key.strip_prefix(folder)
+        .is_some_and(|rest| rest.first().is_none_or(|&byte| byte == 0))
+}
+
+/// The index of the first file (of valid paths) that conflicts with an earlier one, or `None`.
+///
+/// Two files conflict when one's key is the other's key or one of its folders, and the answer is the smallest
+/// later index of a conflicting pair. The keys are sorted by (key, index): then the files whose key is `K` or under
+/// `K/` form one run, right after `K` itself, because NUL (the separator in the key) is the smallest byte. One pass
+/// keeps a stack of the files whose keys are the current key or its folders, each with the smallest index of the
+/// stack up to it. A file's partners that sort before it are exactly the stack after popping the entries that are
+/// not its own key or folder: an entry is popped only by a key outside its run, and a run is contiguous. Every pair
+/// is seen once, at the file that sorts later, where the smallest index of the stack gives its best pair. Each file
+/// is pushed and popped once.
+fn first_conflict(files: &[SnapshotFile]) -> Option<usize> {
+    let keys: Vec<Vec<u8>> = files.iter().map(|file| folded_key(&file.path)).collect();
+    let mut order: Vec<usize> = (0..keys.len()).collect();
+    order.sort_unstable_by(|&a, &b| keys[a].cmp(&keys[b]).then(a.cmp(&b)));
+
+    // (the file, the smallest file index of the stack up to this entry)
+    let mut stack: Vec<(usize, usize)> = Vec::new();
+    let mut first: Option<usize> = None;
+    for index in order {
+        let key = &keys[index];
+        while stack
+            .last()
+            .is_some_and(|&(top, _)| !is_self_or_folder(&keys[top], key))
+        {
+            stack.pop();
+        }
+        let smallest = match stack.last() {
+            Some(&(_, smallest)) => {
+                let later = smallest.max(index);
+                first = Some(first.map_or(later, |f| f.min(later)));
+                smallest.min(index)
+            }
+            None => index,
+        };
+        stack.push((index, smallest));
+    }
+    first
 }
 
 #[cfg(test)]
@@ -1271,6 +1420,7 @@ mod tests {
                     game_display_name: "Hades".to_owned(),
                     purge_at: t("2027-01-18T00:00:00Z"),
                 }],
+                next_before: None,
             },
             json!({
                 "snapshots": [{
@@ -1280,6 +1430,36 @@ mod tests {
                 }],
             }),
         );
+        round_trip(
+            &TrashList {
+                snapshots: vec![],
+                next_before: Some("cursor".to_owned()),
+            },
+            json!({ "snapshots": [], "next_before": "cursor" }),
+        );
+        assert_eq!(
+            serde_json::from_value::<TrashList>(json!({ "snapshots": [], "next_before": null }))
+                .unwrap(),
+            TrashList {
+                snapshots: vec![],
+                next_before: None,
+            }
+        );
+
+        let query: TrashListQuery =
+            serde_json::from_value(json!({ "before": "c", "limit": 20 })).unwrap();
+        assert_eq!(
+            query,
+            TrashListQuery {
+                before: Some("c".to_owned()),
+                limit: Some(20),
+            }
+        );
+        assert_eq!(
+            serde_json::to_value(TrashListQuery::default()).unwrap(),
+            json!({})
+        );
+        assert!(serde_json::from_value::<TrashListQuery>(json!({ "after": "x" })).is_err());
     }
 
     #[test]
@@ -1595,6 +1775,47 @@ mod tests {
     }
 
     #[test]
+    fn look_alikes_that_best_fit_mapping_turns_into_a_traversal_are_refused() {
+        for path in [
+            "a\u{ff0f}..\u{ff0f}b",
+            "x/a\u{ff0f}..\u{ff0f}b",
+            "\u{ff0e}\u{ff0e}",
+            "\u{ff0e}\u{ff0e}/x",
+            "\u{ff0e}",
+            ".\u{ff0e}",
+            "\u{2024}\u{2024}",
+            "a\u{2044}..\u{2044}b",
+            "..\u{2215}a",
+            "a\u{ff3c}..\u{ff3c}b",
+            "..\u{2216}x",
+            "a\u{29f5}\u{ff0e}\u{29f5}b",
+            "\u{fe68}..\u{fe68}b",
+            "\u{ff41}\u{ff1a}b",
+            "C\u{a789}x",
+            "save.dat\u{ff1a}stream",
+            "\u{ff0f}etc",
+            "a/\u{ff3c}x",
+        ] {
+            refused(path, PathProblem::LookAlikeTraversal);
+        }
+        for path in [
+            "\u{30bb}\u{30fc}\u{30d6}\u{ff0f}1.sav",
+            "x\u{ff3c}y",
+            "a\u{ff0f}b\u{ff0f}c",
+            "\u{ff0e}hidden",
+            "a\u{ff0e}\u{ff0e}b",
+            "1\u{2044}2",
+            "v1\u{2024}2",
+            "...\u{ff0f}x",
+        ] {
+            assert_eq!(validate_snapshot_path(path), Ok(()), "{path:?}");
+        }
+        // The earlier rules come first.
+        refused("a\u{ff0f}..\u{ff0f}b.", PathProblem::TrailingDotOrSpace);
+        refused("../a\u{ff0f}..\u{ff0f}b", PathProblem::DotSegment);
+    }
+
+    #[test]
     fn the_length_limit_is_1024_bytes() {
         let longest = "a".repeat(SNAPSHOT_PATH_MAX_BYTES);
         assert_eq!(validate_snapshot_path(&longest), Ok(()));
@@ -1716,6 +1937,171 @@ mod tests {
         manifest_fails(&["ΣΑΒΕ", "σαβε"], ManifestProblem::PathConflict, Some(1));
         manifest_fails(&["\u{1e9e}", "ß"], ManifestProblem::PathConflict, Some(1));
         manifest_fails(&["K", "\u{212a}"], ManifestProblem::PathConflict, Some(1));
+    }
+
+    #[test]
+    fn paths_that_differ_only_in_unicode_normalization_conflict() {
+        // `é` precomposed (NFC) and `e` + COMBINING ACUTE ACCENT (NFD).
+        manifest_fails(
+            &["caf\u{e9}", "cafe\u{301}"],
+            ManifestProblem::PathConflict,
+            Some(1),
+        );
+        manifest_fails(
+            &["cafe\u{301}", "caf\u{e9}"],
+            ManifestProblem::PathConflict,
+            Some(1),
+        );
+        // With case too.
+        manifest_fails(
+            &["CAF\u{c9}", "cafe\u{301}"],
+            ManifestProblem::PathConflict,
+            Some(1),
+        );
+        manifest_fails(
+            &["CAFE\u{301}", "caf\u{e9}"],
+            ManifestProblem::PathConflict,
+            Some(1),
+        );
+        // And as a folder.
+        manifest_fails(
+            &["caf\u{e9}/save", "x", "cafe\u{301}"],
+            ManifestProblem::PathConflict,
+            Some(2),
+        );
+        // Hangul: precomposed syllable and conjoining jamo.
+        manifest_fails(
+            &["\u{ac00}", "\u{1100}\u{1161}"],
+            ManifestProblem::PathConflict,
+            Some(1),
+        );
+        // Compatibility forms stay distinct: NFC, not NFKC.
+        assert_eq!(
+            check_manifest(t(NOW), &files(&["\u{fb01}", "fi", "\u{ff41}", "a"]), t(NOW)),
+            Ok(())
+        );
+    }
+
+    #[test]
+    fn the_later_file_of_the_earliest_conflict_is_reported() {
+        // (0, 2) conflicts; (1, 3) too, but 2 comes first.
+        manifest_fails(
+            &["a/b", "c", "a", "c/d"],
+            ManifestProblem::PathConflict,
+            Some(2),
+        );
+        manifest_fails(
+            &["a", "b/c", "b", "a/x"],
+            ManifestProblem::PathConflict,
+            Some(2),
+        );
+        // A chain: every pair conflicts; the first pair is (0, 1).
+        manifest_fails(
+            &["a/a/a", "a", "a/a"],
+            ManifestProblem::PathConflict,
+            Some(1),
+        );
+        // Three equal keys.
+        manifest_fails(
+            &["x", "q", "X", "x"],
+            ManifestProblem::PathConflict,
+            Some(2),
+        );
+    }
+
+    #[test]
+    fn a_folder_conflict_is_found_past_names_that_sort_between() {
+        // `-` and `.` sort before `/` in plain byte order.
+        for paths in [
+            ["save", "save-x", "save/y"],
+            ["save/y", "save-x", "save"],
+            ["save", "save.bak", "save/y"],
+            ["save/y", "save.bak", "save"],
+            ["save", "save 2", "Save/y"],
+        ] {
+            manifest_fails(&paths, ManifestProblem::PathConflict, Some(2));
+        }
+        assert_eq!(
+            check_manifest(
+                t(NOW),
+                &files(&["save-x/y", "save", "save.bak", "save 2/z", "saves/a"]),
+                t(NOW)
+            ),
+            Ok(())
+        );
+    }
+
+    /// The pairwise definition of a conflict, against which [`check_manifest`] is compared.
+    fn first_conflict_pairwise(paths: &[String]) -> Option<usize> {
+        let keys: Vec<String> = paths
+            .iter()
+            .map(|p| p.nfd().collect::<String>().to_lowercase().nfc().collect())
+            .collect();
+        let folder_of = |a: &str, b: &str| {
+            b.len() > a.len() && b.starts_with(a) && b.as_bytes()[a.len()] == b'/'
+        };
+        (0..keys.len()).find(|&i| {
+            (0..i).any(|j| {
+                keys[i] == keys[j] || folder_of(&keys[i], &keys[j]) || folder_of(&keys[j], &keys[i])
+            })
+        })
+    }
+
+    #[test]
+    fn the_sorted_check_finds_what_the_pairwise_check_finds() {
+        const SEGMENTS: [&str; 8] = ["a", "A", "a-", "a.b", "b", "\u{e9}", "e\u{301}", "a b"];
+        // A small deterministic generator (xorshift), so the test needs no dependency.
+        let mut state: u64 = 0x2545_f491_4f6c_dd1d;
+        let mut next = |bound: usize| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            usize::try_from(state % bound as u64).unwrap()
+        };
+        let mut conflicts = 0;
+        for _ in 0..5000 {
+            let count = 1 + next(7);
+            let paths: Vec<String> = (0..count)
+                .map(|_| {
+                    let depth = 1 + next(3);
+                    (0..depth)
+                        .map(|_| SEGMENTS[next(SEGMENTS.len())])
+                        .collect::<Vec<_>>()
+                        .join("/")
+                })
+                .collect();
+            let refs: Vec<&str> = paths.iter().map(String::as_str).collect();
+            let expected = first_conflict_pairwise(&paths).map(|i| InvalidManifestDetails {
+                reason: ManifestProblem::PathConflict,
+                index: Some(u32::try_from(i).unwrap()),
+            });
+            conflicts += usize::from(expected.is_some());
+            assert_eq!(
+                check_manifest(t(NOW), &files(&refs), t(NOW)).err(),
+                expected,
+                "{paths:?}"
+            );
+        }
+        // Both outcomes are well covered.
+        assert!((1000..4000).contains(&conflicts), "{conflicts}");
+    }
+
+    /// H1: a manifest of deep paths once kept every folder of every path as its own string (about 4 GB for this
+    /// one). Now the memory is the folded paths (about 15 MB here).
+    #[test]
+    fn many_deep_paths_check_quickly() {
+        let paths: Vec<SnapshotFile> = (0..14_400)
+            .map(|i| {
+                let path = format!("{i:06}{}", "/a".repeat((SNAPSHOT_PATH_MAX_BYTES - 6) / 2));
+                assert_eq!(path.len(), SNAPSHOT_PATH_MAX_BYTES);
+                file(&path)
+            })
+            .collect();
+        let started = std::time::Instant::now();
+        assert_eq!(check_manifest(t(NOW), &paths, t(NOW)), Ok(()));
+        let elapsed = started.elapsed();
+        assert!(elapsed < std::time::Duration::from_secs(5), "{elapsed:?}");
+        println!("14 400 deep paths checked in {elapsed:?}");
     }
 
     #[test]

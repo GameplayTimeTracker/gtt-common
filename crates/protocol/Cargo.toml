@@ -10,6 +10,8 @@ serde.workspace = true
 specta.workspace = true
 # RFC 3339 parsing for `WireTime` (see `wire_time`). No time zone database.
 time.workspace = true
+# NFC for the path keys of `check_manifest` (see `saves`).
+unicode-normalization.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]

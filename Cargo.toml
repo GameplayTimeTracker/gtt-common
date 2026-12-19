@@ -7,7 +7,7 @@ members = ["crates/*"]
 [workspace.package]
 edition = "2024"
 rust-version = "1.88"
-version = "0.2.0"
+version = "0.2.1"
 publish = false
 
 [workspace.dependencies]
@@ -16,6 +16,9 @@ publish = false
 specta = { version = "=2.0.0-rc.29", features = ["derive", "uuid1"] }
 # RFC 3339 parsing for `WireTime`. No time zone database.
 time = { version = "0.3.55", features = ["serde", "formatting", "parsing"] }
+# NFC for the case- and normalization-insensitive path keys of `check_manifest`. The server pins the same
+# version for its NFKC usernames.
+unicode-normalization = "0.1.26"
 uuid = { version = "1.29", features = ["v7", "v4", "serde"] }
 
 # SteamGridDB client: rustls with reqwest's default aws-lc-rs provider (post-quantum key exchange;

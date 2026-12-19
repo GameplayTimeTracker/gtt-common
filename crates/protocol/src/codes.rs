@@ -100,6 +100,8 @@ pub const SNAPSHOTS_MISSING_BLOBS: &str = "snapshots.missing_blobs";
 pub const SNAPSHOTS_INVALID_MANIFEST: &str = "snapshots.invalid_manifest";
 /// `409`: `:undelete` or `:purge` of a live snapshot.
 pub const SNAPSHOTS_NOT_IN_TRASH: &str = "snapshots.not_in_trash";
+/// `503`: every commit slot of this replica is in use; `Retry-After`.
+pub const SNAPSHOTS_BUSY: &str = "snapshots.busy";
 /// `403`: an admin save route without a live unlock of that user game ([ADR 0064]).
 ///
 /// [ADR 0064]: ../../../docs/decisions/0064-admin-storage-quotas-and-save-access.md
