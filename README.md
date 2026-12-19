@@ -1,7 +1,7 @@
 # gtt-common
 
-The Rust code that [GTT Desktop](https://github.com/PeterKelemen2/gtt-desktop) and
-[GTT Cloud](https://github.com/PeterKelemen2/gtt-server) share:
+The Rust code that [GTT Desktop](https://github.com/GameplayTimeTracker/gtt-desktop) and
+[GTT Cloud](https://github.com/GameplayTimeTracker/gtt-server) share:
 
 - `crates/protocol`: the wire types of the cloud API
 - `crates/sgdb`: the SteamGridDB client (HTTPS only, no redirects, timeouts and size caps)
@@ -9,8 +9,8 @@ The Rust code that [GTT Desktop](https://github.com/PeterKelemen2/gtt-desktop) a
 Both products take these crates as git dependencies pinned to a tag of this repository:
 
 ```toml
-protocol = { git = "https://github.com/PeterKelemen2/gtt-common", tag = "v0.1.0" }
-sgdb = { git = "https://github.com/PeterKelemen2/gtt-common", tag = "v0.1.0" }
+protocol = { git = "https://github.com/GameplayTimeTracker/gtt-common", tag = "v0.1.0" }
+sgdb = { git = "https://github.com/GameplayTimeTracker/gtt-common", tag = "v0.1.0" }
 ```
 
 A change to the API lands here first and gets a tag. Then the server moves its pin and releases, then the desktop
