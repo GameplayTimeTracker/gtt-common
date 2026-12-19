@@ -21,6 +21,17 @@ For S1 and D1.
   [sync.md](docs/architecture/sync.md)).
 - A tag that the server and the desktop pin.
 
+**Done.** `v0.2.0` added `protocol::saves`: resumable uploads with the tus header names, `blobs:check`, snapshot
+manifests, commits, lists, the trash and retention, the user's storage use, and the error codes with typed details; the
+additive changes to `ServerInfo` (`save_storage`), to the resolve and map requests (an optional retention policy) and
+to the user game (`snapshot_count`, `latest_snapshot_at`); and the shared rules as pure functions that the server
+calls and D1 can adopt: the path rules, the manifest check and the retention decision
+([ADR 0059](docs/decisions/0059-save-sync-wire-types-their-release-and-the-save-storage-flag.md)). `v0.2.1` holds the
+fixes of the S1 security review ([ADR 0066](docs/decisions/0066-s1-security-review-decisions.md)): the manifest check
+runs in linear memory, compares NFC-normalized, lower-cased names, and refuses look-alike traversal; the trash list is
+paged; and `snapshots.busy` is a new code. The server pins `v0.2.1`. Not tested: the desktop against these types, which
+comes with D1, and the path rules on a real Windows restore (the desktop's own checks still run there).
+
 ## C2: Social wire types
 
 For S2 and D2.
