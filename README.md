@@ -1,6 +1,6 @@
 # gtt-common
 
-The Rust code that [GTT Desktop](https://github.com/PeterKelemen2/GameplayTimeTracker) and
+The Rust code that [GTT Desktop](https://github.com/PeterKelemen2/gtt-desktop) and
 [GTT Cloud](https://github.com/PeterKelemen2/gtt-server) share:
 
 - `crates/protocol`: the wire types of the cloud API
