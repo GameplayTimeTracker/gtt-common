@@ -16,7 +16,8 @@ sgdb = { git = "https://github.com/GameplayTimeTracker/gtt-common", tag = "v0.1.
 A change to the API lands here first and gets a tag. Then the server moves its pin and releases, then the desktop
 ([ADR 0054](docs/decisions/0054-three-repositories-and-a-published-server-image.md)). The docs and the Claude skills
 are the same in all three repositories
-([ADR 0057](docs/decisions/0057-the-split-now-with-shared-docs-and-skills-in-every-repository.md)).
+([ADR 0057](docs/decisions/0057-the-split-now-with-shared-docs-and-skills-in-every-repository.md)). The plan for this
+repository: [ROADMAP.md](ROADMAP.md).
 
 ## License
 
