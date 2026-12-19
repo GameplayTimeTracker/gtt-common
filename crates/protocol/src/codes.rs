@@ -15,6 +15,10 @@ pub const RATE_LIMITED: &str = "rate_limited";
 pub const CSRF_REJECTED: &str = "csrf.rejected";
 pub const REQUEST_TOO_LARGE: &str = "request.too_large";
 pub const REQUEST_TIMEOUT: &str = "request.timeout";
+/// `416`: a `Range` that does not fit the blob; `Content-Range: bytes */<size>` ([ADR 0063]).
+///
+/// [ADR 0063]: ../../../docs/decisions/0063-downloads-the-streamed-zip-range-and-headers.md
+pub const REQUEST_RANGE_NOT_SATISFIABLE: &str = "request.range_not_satisfiable";
 pub const VALIDATION_FAILED: &str = "validation.failed";
 
 pub const AUTH_UNAUTHENTICATED: &str = "auth.unauthenticated";
@@ -46,6 +50,12 @@ pub const OAUTH_UNSUPPORTED_GRANT_TYPE: &str = "oauth.unsupported_grant_type";
 
 /// A change to a revoked device.
 pub const DEVICES_REVOKED: &str = "devices.revoked";
+/// `403`: an upload route called by a device without `can_upload` ([ADR 0060]).
+///
+/// [ADR 0060]: ../../../docs/decisions/0060-save-storage-routes-limits-timeouts-and-error-codes.md
+pub const DEVICES_UPLOAD_NOT_ALLOWED: &str = "devices.upload_not_allowed";
+/// `403`: a snapshot read or download called by a device without `can_download`.
+pub const DEVICES_DOWNLOAD_NOT_ALLOWED: &str = "devices.download_not_allowed";
 
 /// A map call (or a session) for a local game whose mapping is gone; the desktop resolves the game again.
 pub const GAMES_NOT_MAPPED: &str = "games.not_mapped";
@@ -56,6 +66,46 @@ pub const SGDB_DISABLED: &str = "sgdb.disabled";
 pub const SGDB_BUSY: &str = "sgdb.busy";
 /// SGDB did not answer, or answered with an error.
 pub const SGDB_UPSTREAM_FAILED: &str = "sgdb.upstream_failed";
+
+// Save storage ([ADR 0060] § Error codes). The typed `details` are in [`saves`](crate::saves).
+//
+// [ADR 0060]: ../../../docs/decisions/0060-save-storage-routes-limits-timeouts-and-error-codes.md
+
+/// `409`: `Upload-Offset` is not the current offset; [`OffsetMismatchDetails`](crate::OffsetMismatchDetails) and
+/// the `Upload-Offset` header.
+pub const UPLOADS_OFFSET_MISMATCH: &str = "uploads.offset_mismatch";
+/// `413`: the chunk would go past the declared size.
+pub const UPLOADS_SIZE_EXCEEDED: &str = "uploads.size_exceeded";
+/// `422`: the bytes do not hash to the declared SHA-256. The upload is `failed`.
+pub const UPLOADS_HASH_MISMATCH: &str = "uploads.hash_mismatch";
+/// `409`: the upload is `failed` or `expired`; [`UploadNotOpenDetails`](crate::UploadNotOpenDetails).
+pub const UPLOADS_NOT_OPEN: &str = "uploads.not_open";
+/// `409`: the user has [`MAX_OPEN_UPLOADS`](crate::MAX_OPEN_UPLOADS) open uploads.
+pub const UPLOADS_TOO_MANY_OPEN: &str = "uploads.too_many_open";
+/// `422`: the declared size is over `GTT_MAX_BLOB_BYTES`.
+pub const UPLOADS_BLOB_TOO_LARGE: &str = "uploads.blob_too_large";
+/// `503`: every chunk slot of this replica is in use; `Retry-After: 1`.
+pub const UPLOADS_BUSY: &str = "uploads.busy";
+/// `415`: a `PATCH` without `Content-Type:` [`UPLOAD_CONTENT_TYPE`](crate::UPLOAD_CONTENT_TYPE).
+pub const UPLOADS_CONTENT_TYPE: &str = "uploads.content_type";
+/// `412`: a `Tus-Resumable` header other than [`TUS_VERSION`](crate::TUS_VERSION).
+pub const UPLOADS_TUS_VERSION: &str = "uploads.tus_version";
+/// `403`: the upload would go over the user's quota; [`QuotaExceededDetails`](crate::QuotaExceededDetails).
+pub const STORAGE_QUOTA_EXCEEDED: &str = "storage.quota_exceeded";
+/// `503`: the data volume has less than `GTT_MIN_FREE_BYTES` free; `Retry-After: 600`.
+pub const STORAGE_DISK_FULL: &str = "storage.disk_full";
+/// `422`: the commit names hashes that the user has no blob for; [`MissingBlobsDetails`](crate::MissingBlobsDetails).
+pub const SNAPSHOTS_MISSING_BLOBS: &str = "snapshots.missing_blobs";
+/// `422`: [`InvalidManifestDetails`](crate::InvalidManifestDetails).
+pub const SNAPSHOTS_INVALID_MANIFEST: &str = "snapshots.invalid_manifest";
+/// `409`: `:undelete` or `:purge` of a live snapshot.
+pub const SNAPSHOTS_NOT_IN_TRASH: &str = "snapshots.not_in_trash";
+/// `403`: an admin save route without a live unlock of that user game ([ADR 0064]).
+///
+/// [ADR 0064]: ../../../docs/decisions/0064-admin-storage-quotas-and-save-access.md
+pub const ADMIN_UNLOCK_REQUIRED: &str = "admin.unlock_required";
+/// `422`: the unlock's confirmation string is not `<username>/<game display name>`.
+pub const ADMIN_CONFIRMATION_MISMATCH: &str = "admin.confirmation_mismatch";
 
 // The codes of one batch item (`games:resolve`, `:map`, `sessions:batch`).
 
@@ -80,3 +130,5 @@ pub const VALIDATION_INVALID_BODY: &str = "validation.invalid_body";
 pub const VALIDATION_OUT_OF_RANGE: &str = "validation.out_of_range";
 /// A `tz` that is not an IANA zone.
 pub const VALIDATION_TIME_ZONE_UNKNOWN: &str = "validation.time_zone_unknown";
+/// A hash that is not 64 lower-case hex digits ([`Sha256`](crate::Sha256)).
+pub const VALIDATION_SHA256_INVALID: &str = "validation.sha256_invalid";

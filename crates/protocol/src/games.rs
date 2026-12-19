@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 use uuid::Uuid;
 
-use crate::WireTime;
+use crate::{GameRetention, WireTime};
 
 /// The most items of one [`ResolveRequest`].
 pub const RESOLVE_MAX_ITEMS: usize = 200;
@@ -55,6 +55,13 @@ pub struct ResolveItem {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[specta(optional)]
     pub imported: Option<ImportedOffset>,
+    /// The desktop's retention policies for this game. The server uses them only when this call creates the user
+    /// game; without them, a new user game gets [`GameRetention::default`] ([ADR 0062]).
+    ///
+    /// [ADR 0062]: ../../../docs/decisions/0062-snapshots-retention-trash-and-blob-gc.md
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[specta(optional)]
+    pub retention: Option<GameRetention>,
 }
 
 /// `POST /api/v1/devices/me/games:resolve` (bearer): at most [`RESOLVE_MAX_ITEMS`] games.
@@ -114,7 +121,7 @@ pub enum MapTarget {
 /// `POST /api/v1/devices/me/games/{local_game_id}:map` (bearer): the user's decision in the Identify game dialog.
 ///
 /// On the wire the target is flat: exactly one of `user_game_id`, `sgdb_id` or `"unidentified": true`, next to
-/// `name` and `imported` (see [`MapRequestBody`]). Anything else fails to deserialize. Its TypeScript type is
+/// `name`, `imported` and `retention` (see [`MapRequestBody`]). Anything else fails to deserialize. Its TypeScript type is
 /// [`MapRequestBody`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "MapRequestBody", into = "MapRequestBody")]
@@ -123,6 +130,8 @@ pub struct MapRequest {
     /// As [`ResolveItem::name`].
     pub name: String,
     pub imported: Option<ImportedOffset>,
+    /// As [`ResolveItem::retention`].
+    pub retention: Option<GameRetention>,
 }
 
 impl Type for MapRequest {
@@ -149,6 +158,10 @@ pub struct MapRequestBody {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[specta(optional)]
     pub imported: Option<ImportedOffset>,
+    /// As [`ResolveItem::retention`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[specta(optional)]
+    pub retention: Option<GameRetention>,
 }
 
 impl TryFrom<MapRequestBody> for MapRequest {
@@ -169,6 +182,7 @@ impl TryFrom<MapRequestBody> for MapRequest {
             target,
             name: body.name,
             imported: body.imported,
+            retention: body.retention,
         })
     }
 }
@@ -181,6 +195,7 @@ impl From<MapRequest> for MapRequestBody {
             unidentified: None,
             name: request.name,
             imported: request.imported,
+            retention: request.retention,
         };
         match request.target {
             MapTarget::UserGameId(id) => body.user_game_id = Some(id),
@@ -212,6 +227,13 @@ pub struct UserGame {
     /// Whether the catalog game was checked against SGDB. `false` for an unidentified user game.
     pub verified: bool,
     pub created_at: WireTime,
+    /// The number of live snapshots on the server (S1). For the desktop's "Restore saves from an existing game?"
+    /// step; it says that saves exist, not what they hold. An M6 server does not send it: `0`.
+    #[serde(default)]
+    pub snapshot_count: u32,
+    /// The client time of the newest live snapshot; `null` without one, and from an M6 server.
+    #[serde(default)]
+    pub latest_snapshot_at: Option<WireTime>,
 }
 
 #[cfg(test)]
@@ -236,6 +258,8 @@ mod tests {
             sgdb_id: Some(5_255_016),
             verified: true,
             created_at: "2026-12-18T10:00:00Z".parse().unwrap(),
+            snapshot_count: 3,
+            latest_snapshot_at: Some("2026-12-18T12:00:00Z".parse().unwrap()),
         };
         let value = json!({
             "id": uuid_text(5),
@@ -244,6 +268,8 @@ mod tests {
             "sgdb_id": 5_255_016,
             "verified": true,
             "created_at": "2026-12-18T10:00:00.000Z",
+            "snapshot_count": 3,
+            "latest_snapshot_at": "2026-12-18T12:00:00.000Z",
         });
         (game, value)
     }
@@ -260,12 +286,14 @@ mod tests {
                         legacy_key: uuid(2),
                         seconds: 3600,
                     }),
+                    retention: Some(GameRetention::default()),
                 },
                 ResolveItem {
                     local_game_id: uuid(3),
                     name: "Homebrew".to_owned(),
                     sgdb_id: None,
                     imported: None,
+                    retention: None,
                 },
             ],
         };
@@ -276,6 +304,10 @@ mod tests {
                     "name": "Hades",
                     "sgdb_id": 5_255_016,
                     "imported": { "legacy_key": uuid_text(2), "seconds": 3600 },
+                    "retention": {
+                        "auto": { "keep_last": null, "keep_days": 30, "rule": "or" },
+                        "manual": { "keep_last": null, "keep_days": null, "rule": "or" },
+                    },
                 },
                 { "local_game_id": uuid_text(3), "name": "Homebrew" },
             ],
@@ -348,6 +380,7 @@ mod tests {
                 target,
                 name: "Hades".to_owned(),
                 imported: None,
+                retention: None,
             };
             assert_eq!(serde_json::to_value(&request).unwrap(), value);
             assert_eq!(
@@ -363,11 +396,23 @@ mod tests {
                 legacy_key: uuid(2),
                 seconds: 0,
             }),
+            retention: Some(GameRetention {
+                auto: crate::RetentionPolicy {
+                    keep_last: Some(10),
+                    keep_days: None,
+                    rule: crate::RetentionRule::And,
+                },
+                manual: crate::RetentionPolicy::KEEP_ALL,
+            }),
         };
         let value = json!({
             "unidentified": true,
             "name": "Old game",
             "imported": { "legacy_key": uuid_text(2), "seconds": 0 },
+            "retention": {
+                "auto": { "keep_last": 10, "keep_days": null, "rule": "and" },
+                "manual": { "keep_last": null, "keep_days": null, "rule": "or" },
+            },
         });
         assert_eq!(serde_json::to_value(&with_offset).unwrap(), value);
         assert_eq!(
@@ -408,6 +453,8 @@ mod tests {
             sgdb_id: None,
             verified: false,
             created_at: WireTime::UNIX_EPOCH,
+            snapshot_count: 0,
+            latest_snapshot_at: None,
         };
         assert_eq!(
             serde_json::to_value(&unidentified).unwrap(),
@@ -418,7 +465,21 @@ mod tests {
                 "sgdb_id": null,
                 "verified": false,
                 "created_at": "1970-01-01T00:00:00.000Z",
+                "snapshot_count": 0,
+                "latest_snapshot_at": null,
             })
         );
+    }
+
+    /// An M6 server sends neither `snapshot_count` nor `latest_snapshot_at`.
+    #[test]
+    fn user_games_from_an_m6_server_still_parse() {
+        let (mut game, mut value) = user_game();
+        let object = value.as_object_mut().unwrap();
+        object.remove("snapshot_count");
+        object.remove("latest_snapshot_at");
+        game.snapshot_count = 0;
+        game.latest_snapshot_at = None;
+        assert_eq!(serde_json::from_value::<UserGame>(value).unwrap(), game);
     }
 }

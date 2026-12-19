@@ -5,9 +5,13 @@
 //!
 //! Integers: the web UI's bindings refuse 64-bit integers (they would be a lossy `number` or a `bigint`), so seconds
 //! and counts are `u32`, and the SGDB ID (`u64`) overrides its TypeScript type to `number` (see [`MAX_SGDB_ID`]).
+//! Byte sizes and offsets are `u64` and override their TypeScript type to `number` the same way ([ADR 0059]).
 //!
 //! The modules follow the M6 ADRs: [`oauth`] (0043), [`devices`] (0043), [`games`] (0045), [`sgdb`] (0046),
-//! [`sessions`] (0047, 0048) and [`stats`] (0048). Everything is re-exported from the root.
+//! [`sessions`] (0047, 0048) and [`stats`] (0048); and the S1 ADRs: [`saves`] (0059 to 0062). Everything is
+//! re-exported from the root.
+//!
+//! [ADR 0059]: ../../../docs/decisions/0059-save-sync-wire-types-their-release-and-the-save-storage-flag.md
 
 use serde::{Deserialize, Serialize};
 use specta::Type;
@@ -16,6 +20,7 @@ pub mod codes;
 pub mod devices;
 pub mod games;
 pub mod oauth;
+pub mod saves;
 mod secret;
 pub mod sessions;
 pub mod sgdb;
@@ -25,6 +30,7 @@ mod wire_time;
 pub use devices::*;
 pub use games::*;
 pub use oauth::*;
+pub use saves::*;
 pub use secret::SecretToken;
 pub use sessions::*;
 pub use sgdb::*;
@@ -96,6 +102,12 @@ pub struct ServerInfo {
     /// The sync API version: [`API_VERSION`]. An M5 server does not send it and reads as `0`.
     #[serde(default)]
     pub api_version: u32,
+    /// Whether the server has save storage: an S1 server always sends `true`. An M6 server does not send it and
+    /// reads as `false`; a client then keeps session sync and hides cloud backups ([ADR 0059]).
+    ///
+    /// [ADR 0059]: ../../../docs/decisions/0059-save-sync-wire-types-their-release-and-the-save-storage-flag.md
+    #[serde(default)]
+    pub save_storage: bool,
 }
 
 #[cfg(test)]
@@ -120,7 +132,7 @@ mod tests {
     }
 
     #[test]
-    fn server_info_without_api_version_reads_as_zero() {
+    fn server_info_without_new_fields_reads_as_zero_and_false() {
         let m5 = serde_json::json!({
             "version": "3.0.0",
             "min_desktop_version": "3.0.0",
@@ -131,11 +143,18 @@ mod tests {
         });
         let info: ServerInfo = serde_json::from_value(m5.clone()).unwrap();
         assert_eq!(info.api_version, 0);
+        assert!(!info.save_storage);
 
         let mut m6 = m5;
         m6["api_version"] = serde_json::json!(API_VERSION);
         let info: ServerInfo = serde_json::from_value(m6.clone()).unwrap();
         assert_eq!(info.api_version, 1);
-        assert_eq!(serde_json::to_value(&info).unwrap(), m6);
+        assert!(!info.save_storage, "an M6 server has no save storage");
+
+        let mut s1 = m6;
+        s1["save_storage"] = serde_json::json!(true);
+        let info: ServerInfo = serde_json::from_value(s1.clone()).unwrap();
+        assert!(info.save_storage);
+        assert_eq!(serde_json::to_value(&info).unwrap(), s1);
     }
 }
