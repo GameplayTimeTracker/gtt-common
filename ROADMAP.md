@@ -37,9 +37,17 @@ comes with D1, and the path rules on a real Windows restore.
 
 ## C2: Social wire types
 
-For S2 and D2.
+For S2 and D2. C2 and C3 split the wire types of M8 as S2 and S3 split the server's part
+([ADR 0070](docs/decisions/0070-s2-splits-into-social-core-and-pictures-sgdb-images-and-admin-tools.md)).
 
-- The `protocol` types of presence and the SSE feed, public profiles, profile pictures, privacy settings and private
-  sessions, and rankings.
+- The `protocol` types of presence and the SSE feed, privacy settings and private sessions, public profiles, and
+  rankings.
+- A tag that the server and the desktop pin.
+
+## C3: Wire types of pictures, SGDB images and admin tools
+
+For S3 and D2.
+
+- The `protocol` types of profile pictures, the catalog merge and the audit log view.
 - The types of the SGDB proxy's asset and image routes. The `sgdb` client already lists assets and downloads images.
 - A tag that the server and the desktop pin.
