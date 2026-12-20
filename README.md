@@ -9,8 +9,8 @@ The Rust code that [GTT Desktop](https://github.com/GameplayTimeTracker/gtt-desk
 Both products take these crates as git dependencies pinned to a tag of this repository:
 
 ```toml
-protocol = { git = "https://github.com/GameplayTimeTracker/gtt-common", tag = "v0.3.0" }
-sgdb = { git = "https://github.com/GameplayTimeTracker/gtt-common", tag = "v0.3.0" }
+protocol = { git = "https://github.com/GameplayTimeTracker/gtt-common", tag = "v0.3.1" }
+sgdb = { git = "https://github.com/GameplayTimeTracker/gtt-common", tag = "v0.3.1" }
 ```
 
 A change to the API lands here first and gets a tag. Then the server moves its pin and releases, then the desktop

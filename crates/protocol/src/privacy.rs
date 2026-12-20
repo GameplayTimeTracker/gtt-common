@@ -35,10 +35,11 @@ pub enum PrivateSession {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(tag = "mode", rename_all = "snake_case", deny_unknown_fields)]
 pub enum PrivateSessionRequest {
-    /// Turns the private session off.
-    Off,
-    /// On until turned off.
-    On,
+    /// Turns the private session off. A struct variant without fields, so that `deny_unknown_fields` refuses extra
+    /// fields here too; a unit variant of an internally tagged enum would accept them.
+    Off {},
+    /// On until turned off. A struct variant for the same reason.
+    On {},
     /// On for [`PRIVATE_SESSION_MIN_HOURS`] to [`PRIVATE_SESSION_MAX_HOURS`] hours from the server's clock. A duration
     /// instead of an end time keeps a wrong client clock out of it.
     For { hours: u32 },
@@ -108,8 +109,8 @@ mod tests {
     #[test]
     fn private_session_requests_are_tagged_by_mode() {
         for (request, value) in [
-            (PrivateSessionRequest::Off, json!({ "mode": "off" })),
-            (PrivateSessionRequest::On, json!({ "mode": "on" })),
+            (PrivateSessionRequest::Off {}, json!({ "mode": "off" })),
+            (PrivateSessionRequest::On {}, json!({ "mode": "on" })),
             (
                 PrivateSessionRequest::For { hours: 4 },
                 json!({ "mode": "for", "hours": 4 }),
@@ -177,7 +178,7 @@ mod tests {
             json!({ "default_visibility": "private", "private_session": { "mode": "off" } });
         let update = PrivacyUpdate {
             default_visibility: Some(Visibility::Private),
-            private_session: Some(PrivateSessionRequest::Off),
+            private_session: Some(PrivateSessionRequest::Off {}),
         };
         assert_eq!(serde_json::to_value(update).unwrap(), value);
         assert_eq!(
@@ -188,6 +189,17 @@ mod tests {
         assert!(
             serde_json::from_value::<PrivacyUpdate>(json!({ "private_mode_until": null })).is_err()
         );
+        // Every mode refuses a field it does not have (ADR 0079).
+        for request in [
+            json!({ "mode": "off", "x": 1 }),
+            json!({ "mode": "on", "x": 1 }),
+            json!({ "mode": "for", "hours": 4, "x": 1 }),
+        ] {
+            assert!(
+                serde_json::from_value::<PrivateSessionRequest>(request.clone()).is_err(),
+                "{request}"
+            );
+        }
     }
 
     #[test]
@@ -208,7 +220,7 @@ mod tests {
         assert_eq!(PrivacyUpdate::default().check(), Ok(()));
         let on = PrivacyUpdate {
             default_visibility: Some(Visibility::Public),
-            private_session: Some(PrivateSessionRequest::On),
+            private_session: Some(PrivateSessionRequest::On {}),
         };
         assert_eq!(on.check(), Ok(()));
     }

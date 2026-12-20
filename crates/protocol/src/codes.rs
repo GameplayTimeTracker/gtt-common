@@ -46,6 +46,9 @@ pub const USERS_CANNOT_DISABLE_SELF: &str = "users.cannot_disable_self";
 pub const USERS_DELETION_PENDING: &str = "users.deletion_pending";
 /// `409`: `cancel-deletion` of a user without a pending deletion.
 pub const USERS_DELETION_NOT_PENDING: &str = "users.deletion_not_pending";
+/// `409`: `cancel-deletion` of a user whose purge is due: the retention period is over, and the purge may already be
+/// deleting the files (ADR 0079).
+pub const USERS_PURGE_DUE: &str = "users.purge_due";
 
 /// `/oauth/token`: a code that is unknown, used, expired or fails PKCE (400); a refresh token that does not work
 /// (401).
