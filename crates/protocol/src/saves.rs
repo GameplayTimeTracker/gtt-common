@@ -800,7 +800,8 @@ pub struct InvalidManifestDetails {
 
 /// Why a snapshot path breaks the rules of [`validate_snapshot_path`].
 ///
-/// Non-exhaustive since 0.2.1, which added [`PathProblem::LookAlikeTraversal`]: a `match` needs a `_` arm.
+/// Non-exhaustive since 0.2.1, which added [`PathProblem::LookAlikeTraversal`]: a `match` needs a `_` arm. 0.2.2
+/// added [`PathProblem::ReservedCharacter`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum PathProblem {
@@ -816,6 +817,8 @@ pub enum PathProblem {
     Backslash,
     /// It holds a `:` (a drive prefix, or an alternate data stream on Windows).
     Colon,
+    /// It holds one of `< > " | ? *`, which Windows cannot store in a name.
+    ReservedCharacter,
     /// Two `/` in a row, or a `/` at the end.
     EmptySegment,
     /// A segment is `.` or `..`.
@@ -827,6 +830,27 @@ pub enum PathProblem {
     /// A segment that a Windows "best-fit" conversion turns into a `.` or `..` component, a `:`, or a leading
     /// separator; see [`validate_snapshot_path`].
     LookAlikeTraversal,
+}
+
+impl PathProblem {
+    /// The name of the problem in snake case, as in `reserved_character`. For logs and skip reasons; it is not on
+    /// the wire.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Empty => "empty",
+            Self::TooLong => "too_long",
+            Self::Absolute => "absolute",
+            Self::Control => "control",
+            Self::Backslash => "backslash",
+            Self::Colon => "colon",
+            Self::ReservedCharacter => "reserved_character",
+            Self::EmptySegment => "empty_segment",
+            Self::DotSegment => "dot_segment",
+            Self::TrailingDotOrSpace => "trailing_dot_or_space",
+            Self::DeviceName => "device_name",
+            Self::LookAlikeTraversal => "look_alike_traversal",
+        }
+    }
 }
 
 /// The look-alikes of `/`, `\`, `.` and `:` that Windows' "best-fit" mapping turns into the ASCII character when a
@@ -856,23 +880,29 @@ fn best_fit(c: char) -> Option<char> {
 
 /// The Windows device names without a number, in upper case. `CONIN$` and `CONOUT$` are devices on current Windows
 /// too; cloud.md does not list them, but a snapshot that holds one cannot restore on Windows, which is what the rule
-/// is for. The desktop refuses them as well.
+/// is for.
 const DEVICE_NAMES: &[&str] = &["CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"];
 
-/// Checks one snapshot path with the server's rules ([cloud.md § Snapshots]). A snapshot must restore on Windows, so
+/// The characters besides `\`, `:` and the control characters that Windows cannot store in a name.
+const RESERVED_CHARACTERS: [char; 6] = ['<', '>', '"', '|', '?', '*'];
+
+/// Checks one snapshot path with the shared rules ([cloud.md § Snapshots]). A snapshot must restore on Windows, so
 /// the rules are Windows' on every platform. A valid path:
 ///
 /// - is not empty, and is at most [`SNAPSHOT_PATH_MAX_BYTES`] bytes long
 /// - is relative (does not start with `/`) and uses only `/` as the separator
 /// - holds no NUL or other control character (Unicode `Cc`: `U+0000`–`U+001F`, `U+007F`–`U+009F`), no `\` and no `:`
+/// - holds none of `< > " | ? *`, which Windows cannot store in a name. cloud.md does not list them; a snapshot that
+///   holds one cannot restore on Windows ([ADR 0067]).
 /// - has no empty segment (`a//b`, `a/`)
 /// - has no `.` or `..` segment. cloud.md names only `..`; a lone `.` is refused too: it names no file, and it ends
-///   in a dot, which the next rule refuses anyway. The desktop refuses both.
+///   in a dot, which the next rule refuses anyway.
 /// - has no segment that ends in a dot or a space
-/// - has no segment that is a Windows device name: `CON`, `PRN`, `AUX`, `NUL`, `COM1`–`COM9`, `LPT1`–`LPT9`, and
+/// - has no segment that is a Windows device name: `CON`, `PRN`, `AUX`, `NUL`, `COM0`–`COM9`, `LPT0`–`LPT9`, and
 ///   also `CONIN$`, `CONOUT$` and `COM`/`LPT` with the superscript digits `¹ ² ³`, which Windows reads as devices
-///   too. A segment is a device name when the part before its first dot, without trailing spaces, is one, in any
-///   ASCII case: `con`, `Aux.txt`, `COM1 .log`, `lpt¹.x`. This is the desktop's detection.
+///   too. cloud.md does not list `COM0`, `LPT0`, `CONIN$` and `CONOUT$`; Microsoft lists them as reserved. A segment
+///   is a device name when the part before its first dot, without trailing spaces, is one, in any ASCII case: `con`,
+///   `Aux.txt`, `COM1 .log`, `lpt¹.x`.
 ///
 /// - has no segment that best-fit mapping turns into a traversal ([`PathProblem::LookAlikeTraversal`]). Some
 ///   Windows extractors convert names to the ANSI code page with "best-fit" mapping ("WorstFit"), which turns
@@ -883,10 +913,10 @@ const DEVICE_NAMES: &[&str] = &["CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"]
 ///   `..`, when the result holds a `:`, or when it starts with `/` or `\`: `．．`, `a／..／b` and `ａ：b` are refused,
 ///   `セーブ／1.sav` and `x＼y` pass.
 ///
-/// The desktop's own walk and restore add two rules that the server does not have: no `< > " | ? *`, and no `COM0`
-/// or `LPT0`. A path that the desktop accepts therefore always passes here.
+/// The server and the desktop apply these rules alike, and the desktop has no path rules of its own ([ADR 0067]).
 ///
 /// [cloud.md § Snapshots]: ../../../docs/architecture/cloud.md#snapshots
+/// [ADR 0067]: ../../../docs/decisions/0067-d1-cloud-backups-switches-existing-snapshots-shared-rules-and-cloud-restore.md
 ///
 /// # Errors
 ///
@@ -909,6 +939,9 @@ pub fn validate_snapshot_path(path: &str) -> Result<(), PathProblem> {
     }
     if path.contains(':') {
         return Err(PathProblem::Colon);
+    }
+    if path.contains(RESERVED_CHARACTERS) {
+        return Err(PathProblem::ReservedCharacter);
     }
     for segment in path.split('/') {
         check_segment(segment)?;
@@ -978,12 +1011,11 @@ fn is_device_name(segment: &str) -> bool {
     let numbered = upper
         .strip_prefix(b"COM")
         .or_else(|| upper.strip_prefix(b"LPT"));
-    // COM1 to COM9 and LPT1 to LPT9, and the superscript digits ¹, ² and ³ that Windows reads as 1, 2 and 3.
-    // `COM0` and `LPT0` are not in cloud.md's list; the desktop refuses them on its own.
+    // COM0 to COM9 and LPT0 to LPT9, and the superscript digits ¹, ² and ³ that Windows reads as 1, 2 and 3.
     numbered.is_some_and(|digit| {
         matches!(
             digit,
-            [b'1'..=b'9'] | [0xc2, 0xb9] | [0xc2, 0xb2] | [0xc2, 0xb3]
+            [b'0'..=b'9'] | [0xc2, 0xb9] | [0xc2, 0xb2] | [0xc2, 0xb3]
         )
     })
 }
@@ -1045,18 +1077,30 @@ pub fn check_manifest(
     }
 }
 
-/// The folded key of a valid path (see [`check_manifest`]), as bytes with each `/` replaced by NUL. A valid path
-/// holds no NUL, and folding adds no `/` or NUL, so NUL marks the separators only; being the smallest byte, it sorts
-/// every `K/…` right after `K` and before every `K-…` or `K.…`.
-fn folded_key(path: &str) -> Vec<u8> {
-    let folded = if path.is_ascii() {
+/// The folded form of a valid path that [`check_manifest`] compares: canonical decomposition (NFD), Rust's full
+/// lower-casing ([`str::to_lowercase`]), then composition (NFC). The `/` stay. Folding adds no `/`.
+///
+/// Two valid paths conflict exactly when their keys are equal, or when one key followed by `/` is a prefix of the
+/// other (a folder of it): `Save` and `save/slot1` conflict, `save` and `save-2/x` do not. A caller that keeps
+/// the files that do not clash, such as the desktop's walk, compares these keys; [`check_manifest`] reports only
+/// the first conflict.
+///
+/// The result for a path that [`validate_snapshot_path`] refuses has no meaning.
+pub fn path_conflict_key(path: &str) -> String {
+    if path.is_ascii() {
         // NFD and NFC leave ASCII alone; its full lower-casing is the ASCII one.
         path.to_ascii_lowercase()
     } else {
         let lower = path.nfd().collect::<String>().to_lowercase();
         lower.nfc().collect()
-    };
-    let mut key = folded.into_bytes();
+    }
+}
+
+/// The [`path_conflict_key`] as bytes, with each `/` replaced by NUL. A valid path holds no NUL, and folding adds no
+/// `/` or NUL, so NUL marks the separators only; being the smallest byte, it sorts every `K/…` right after `K` and
+/// before every `K-…` or `K.…`.
+fn folded_key(path: &str) -> Vec<u8> {
+    let mut key = path_conflict_key(path).into_bytes();
     for byte in &mut key {
         if *byte == b'/' {
             *byte = 0;
@@ -1621,7 +1665,7 @@ mod tests {
         }
     }
 
-    // --- Path rules (the desktop's cases, without its stricter rules) ---
+    // --- Path rules (the server's and the desktop's cases) ---
 
     #[track_caller]
     fn refused(path: &str, problem: PathProblem) {
@@ -1656,9 +1700,14 @@ mod tests {
         }
     }
 
-    /// The desktop refuses these too; the server's rules leave them to it.
+    /// Windows cannot store `< > " | ? *` in a name: a snapshot made on Linux could not restore on Windows.
     #[test]
-    fn the_desktops_stricter_rules_are_not_server_rules() {
+    fn characters_that_windows_cannot_store_are_refused() {
+        for c in ['<', '>', '"', '|', '?', '*'] {
+            refused(&c.to_string(), PathProblem::ReservedCharacter);
+            refused(&format!("a{c}b"), PathProblem::ReservedCharacter);
+            refused(&format!("saves/x{c}/y"), PathProblem::ReservedCharacter);
+        }
         for path in [
             "a<b",
             "a>b",
@@ -1666,11 +1715,66 @@ mod tests {
             "a|b",
             "what?",
             "*.sav",
-            "COM0",
-            "lpt0.txt",
-            "a&b (1)[2]{3}#'!%.sav",
+            "a/b?c",
+            "saves/x?/y",
         ] {
+            refused(path, PathProblem::ReservedCharacter);
+        }
+        // The other ASCII punctuation is allowed.
+        assert_eq!(validate_snapshot_path("a&b (1)[2]{3}#'!%.sav"), Ok(()));
+        // The check order: a colon or a backslash comes first, a reserved character before every segment rule.
+        refused("a:b?", PathProblem::Colon);
+        refused("a\\b?", PathProblem::Backslash);
+        refused("a?/../b", PathProblem::ReservedCharacter);
+        refused("x?.", PathProblem::ReservedCharacter);
+        // Only the ASCII characters: the full-width forms are not reserved and not best-fit look-alikes here.
+        assert_eq!(validate_snapshot_path("what\u{ff1f}"), Ok(()));
+        assert_eq!(validate_snapshot_path("\u{ff0a}.sav"), Ok(()));
+    }
+
+    /// Microsoft lists COM0 and LPT0 as reserved; cloud.md does not. The shared rules refuse them since 0.2.2.
+    #[test]
+    fn com0_and_lpt0_are_device_names() {
+        for name in [
+            "COM0",
+            "com0",
+            "Com0",
+            "com0.txt",
+            "com0.sav",
+            "LPT0",
+            "lpt0.txt",
+            "LPT0 .log",
+            "COM0  .x.y",
+        ] {
+            refused(name, PathProblem::DeviceName);
+            refused(&format!("saves/{name}"), PathProblem::DeviceName);
+            refused(&format!("{name}/save.dat"), PathProblem::DeviceName);
+        }
+        refused("saves/LPT0/x", PathProblem::DeviceName);
+        // A longer number or a leading zero is no device.
+        for path in ["COM00", "LPT00.txt", "COM01", "com0x", "LPT0-1.log"] {
             assert_eq!(validate_snapshot_path(path), Ok(()), "{path:?}");
+        }
+    }
+
+    #[test]
+    fn path_problems_have_snake_case_names() {
+        let all = [
+            (PathProblem::Empty, "empty"),
+            (PathProblem::TooLong, "too_long"),
+            (PathProblem::Absolute, "absolute"),
+            (PathProblem::Control, "control"),
+            (PathProblem::Backslash, "backslash"),
+            (PathProblem::Colon, "colon"),
+            (PathProblem::ReservedCharacter, "reserved_character"),
+            (PathProblem::EmptySegment, "empty_segment"),
+            (PathProblem::DotSegment, "dot_segment"),
+            (PathProblem::TrailingDotOrSpace, "trailing_dot_or_space"),
+            (PathProblem::DeviceName, "device_name"),
+            (PathProblem::LookAlikeTraversal, "look_alike_traversal"),
+        ];
+        for (problem, name) in all {
+            assert_eq!(problem.as_str(), name);
         }
     }
 
@@ -2118,6 +2222,95 @@ mod tests {
         );
         manifest_fails(&["a/b/c", "A/B"], ManifestProblem::PathConflict, Some(1));
         manifest_fails(&["A/B", "a/b/c/d"], ManifestProblem::PathConflict, Some(1));
+    }
+
+    #[test]
+    fn the_conflict_key_folds_case_and_normalization_and_keeps_the_slashes() {
+        // The ASCII fast path.
+        assert_eq!(path_conflict_key("Saves/Slot1.SAV"), "saves/slot1.sav");
+        assert_eq!(path_conflict_key("a b/c-d_e.f"), "a b/c-d_e.f");
+        // NFC and NFD `é`, in either case, give one key, in NFC.
+        for path in [
+            "caf\u{e9}/x",
+            "cafe\u{301}/x",
+            "CAF\u{c9}/X",
+            "CAFE\u{301}/X",
+        ] {
+            assert_eq!(path_conflict_key(path), "caf\u{e9}/x", "{path:?}");
+        }
+        // Full lower-casing, not ASCII only.
+        assert_eq!(path_conflict_key("\u{c4}RGER"), "\u{e4}rger");
+        assert_eq!(path_conflict_key("\u{1e9e}"), "\u{df}");
+        assert_eq!(path_conflict_key("\u{212a}"), "k");
+        // Kept apart: other characters and full-width forms.
+        assert_ne!(path_conflict_key("save"), path_conflict_key("save-2"));
+        assert_ne!(path_conflict_key("a"), path_conflict_key("\u{ff41}"));
+    }
+
+    /// The rule that the doc of [`path_conflict_key`] states: two valid paths conflict when their keys are equal or
+    /// one key followed by `/` is a prefix of the other. The desktop's walk relies on it to skip clashing files.
+    #[test]
+    fn two_paths_conflict_exactly_when_their_keys_say_so() {
+        let by_keys = |a: &str, b: &str| {
+            let (a, b) = (path_conflict_key(a), path_conflict_key(b));
+            a == b || b.starts_with(&format!("{a}/")) || a.starts_with(&format!("{b}/"))
+        };
+        let paths = [
+            "save",
+            "Save",
+            "save/slot1",
+            "SAVE/Slot1/x",
+            "save-2/x",
+            "save.bak",
+            "saves",
+            "caf\u{e9}",
+            "cafe\u{301}/a",
+            "CAF\u{c9}.dat",
+            "\u{1e9e}",
+            "\u{df}/x",
+        ];
+        for a in paths {
+            for b in paths {
+                if a == b {
+                    continue;
+                }
+                let checked = check_manifest(t(NOW), &files(&[a, b]), t(NOW)).is_err();
+                assert_eq!(by_keys(a, b), checked, "{a:?} {b:?}");
+            }
+        }
+        assert!(by_keys("save", "Save/slot1"));
+        assert!(!by_keys("save", "save-2/x"));
+    }
+
+    /// The desktop's walk keeps the first of clashing files and skips the rest, with these keys.
+    #[test]
+    fn a_walk_can_skip_clashing_files_with_the_keys() {
+        let walked = [
+            "Save.dat",
+            "save.DAT",
+            "slot",
+            "Slot/a",
+            "x/y",
+            "X",
+            "caf\u{e9}",
+            "cafe\u{301}",
+        ];
+        let mut kept: Vec<String> = Vec::new();
+        let mut skipped = Vec::new();
+        for path in walked {
+            let key = path_conflict_key(path);
+            let clash = kept.iter().any(|k| {
+                *k == key || key.starts_with(&format!("{k}/")) || k.starts_with(&format!("{key}/"))
+            });
+            if clash {
+                skipped.push(path);
+            } else {
+                kept.push(key);
+            }
+        }
+        assert_eq!(skipped, ["save.DAT", "Slot/a", "X", "cafe\u{301}"]);
+        let kept_paths = ["Save.dat", "slot", "x/y", "caf\u{e9}"];
+        assert_eq!(check_manifest(t(NOW), &files(&kept_paths), t(NOW)), Ok(()));
     }
 
     // --- Retention (the desktop's table, plus `kept` and `cloud_restore`) ---

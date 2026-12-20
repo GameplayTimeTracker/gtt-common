@@ -29,8 +29,11 @@ calls and D1 can adopt: the path rules, the manifest check and the retention dec
 ([ADR 0059](docs/decisions/0059-save-sync-wire-types-their-release-and-the-save-storage-flag.md)). `v0.2.1` holds the
 fixes of the S1 security review ([ADR 0066](docs/decisions/0066-s1-security-review-decisions.md)): the manifest check
 runs in linear memory, compares NFC-normalized, lower-cased names, and refuses look-alike traversal; the trash list is
-paged; and `snapshots.busy` is a new code. The server pins `v0.2.1`. Not tested: the desktop against these types, which
-comes with D1, and the path rules on a real Windows restore (the desktop's own checks still run there).
+paged; and `snapshots.busy` is a new code. The server pins `v0.2.1`. `v0.2.2` makes the path rules the only ones
+([ADR 0067](docs/decisions/0067-d1-cloud-backups-switches-existing-snapshots-shared-rules-and-cloud-restore.md)): they
+also refuse `< > " | ? *` and the device names `COM0` and `LPT0`, and `path_conflict_key` gives the folded key that the
+manifest check compares, so the desktop can drop its own copies. Not tested: the desktop against these types, which
+comes with D1, and the path rules on a real Windows restore.
 
 ## C2: Social wire types
 
