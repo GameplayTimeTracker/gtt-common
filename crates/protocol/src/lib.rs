@@ -8,7 +8,8 @@
 //! Byte sizes and offsets are `u64` and override their TypeScript type to `number` the same way ([ADR 0059]).
 //!
 //! The modules follow the M6 ADRs: [`oauth`] (0043), [`devices`] (0043), [`games`] (0045), [`sgdb`] (0046),
-//! [`sessions`] (0047, 0048) and [`stats`] (0048); and the S1 ADRs: [`saves`] (0059 to 0062). Everything is
+//! [`sessions`] (0047, 0048) and [`stats`] (0048); the S1 ADRs: [`saves`] (0059 to 0062); and the S2 ADRs (0071 to
+//! 0078): [`privacy`] (0072, 0073), [`presence`] (0072, 0075) and [`public`] (0071, 0072, 0076). Everything is
 //! re-exported from the root.
 //!
 //! [ADR 0059]: ../../../docs/decisions/0059-save-sync-wire-types-their-release-and-the-save-storage-flag.md
@@ -20,6 +21,9 @@ pub mod codes;
 pub mod devices;
 pub mod games;
 pub mod oauth;
+pub mod presence;
+pub mod privacy;
+pub mod public;
 pub mod saves;
 mod secret;
 pub mod sessions;
@@ -30,6 +34,9 @@ mod wire_time;
 pub use devices::*;
 pub use games::*;
 pub use oauth::*;
+pub use presence::*;
+pub use privacy::*;
+pub use public::*;
 pub use saves::*;
 pub use secret::SecretToken;
 pub use sessions::*;
@@ -108,6 +115,13 @@ pub struct ServerInfo {
     /// [ADR 0059]: ../../../docs/decisions/0059-save-sync-wire-types-their-release-and-the-save-storage-flag.md
     #[serde(default)]
     pub save_storage: bool,
+    /// Whether the server has the social core: presence, the privacy routes, public profiles and rankings. An S2
+    /// server always sends `true`. An older server does not send it and reads as `false`; a desktop then hides the
+    /// private session and sends no presence ([ADR 0072]).
+    ///
+    /// [ADR 0072]: ../../../docs/decisions/0072-c2-social-wire-types-their-release-and-the-s2-routes.md
+    #[serde(default)]
+    pub social: bool,
 }
 
 #[cfg(test)]
@@ -144,6 +158,7 @@ mod tests {
         let info: ServerInfo = serde_json::from_value(m5.clone()).unwrap();
         assert_eq!(info.api_version, 0);
         assert!(!info.save_storage);
+        assert!(!info.social);
 
         let mut m6 = m5;
         m6["api_version"] = serde_json::json!(API_VERSION);
@@ -155,6 +170,12 @@ mod tests {
         s1["save_storage"] = serde_json::json!(true);
         let info: ServerInfo = serde_json::from_value(s1.clone()).unwrap();
         assert!(info.save_storage);
-        assert_eq!(serde_json::to_value(&info).unwrap(), s1);
+        assert!(!info.social, "an S1 server has no social core");
+
+        let mut s2 = s1;
+        s2["social"] = serde_json::json!(true);
+        let info: ServerInfo = serde_json::from_value(s2.clone()).unwrap();
+        assert!(info.social);
+        assert_eq!(serde_json::to_value(&info).unwrap(), s2);
     }
 }

@@ -39,6 +39,13 @@ pub const USERS_EMAIL_TAKEN: &str = "users.email_taken";
 pub const USERS_USERNAME_TAKEN: &str = "users.username_taken";
 pub const USERS_LAST_ADMIN: &str = "users.last_admin";
 pub const USERS_CANNOT_DISABLE_SELF: &str = "users.cannot_disable_self";
+/// `409`: a `PATCH` that enables a user whose deletion is pending ([ADR 0056], [ADR 0072]).
+///
+/// [ADR 0056]: ../../../docs/decisions/0056-disabled-and-deleted-users.md
+/// [ADR 0072]: ../../../docs/decisions/0072-c2-social-wire-types-their-release-and-the-s2-routes.md
+pub const USERS_DELETION_PENDING: &str = "users.deletion_pending";
+/// `409`: `cancel-deletion` of a user without a pending deletion.
+pub const USERS_DELETION_NOT_PENDING: &str = "users.deletion_not_pending";
 
 /// `/oauth/token`: a code that is unknown, used, expired or fails PKCE (400); a refresh token that does not work
 /// (401).
@@ -57,7 +64,11 @@ pub const DEVICES_UPLOAD_NOT_ALLOWED: &str = "devices.upload_not_allowed";
 /// `403`: a snapshot read or download called by a device without `can_download`.
 pub const DEVICES_DOWNLOAD_NOT_ALLOWED: &str = "devices.download_not_allowed";
 
-/// A map call (or a session) for a local game whose mapping is gone; the desktop resolves the game again.
+/// A map call (or a session) for a local game whose mapping is gone; the desktop resolves the game again. From S2 the
+/// server sends it as `409` on `PUT /api/v1/presence/{local_game_id}` when the device has no mapping for that game, or
+/// the user game is deleted ([ADR 0072]).
+///
+/// [ADR 0072]: ../../../docs/decisions/0072-c2-social-wire-types-their-release-and-the-s2-routes.md
 pub const GAMES_NOT_MAPPED: &str = "games.not_mapped";
 
 /// The SGDB proxy is off.
@@ -108,6 +119,17 @@ pub const SNAPSHOTS_BUSY: &str = "snapshots.busy";
 pub const ADMIN_UNLOCK_REQUIRED: &str = "admin.unlock_required";
 /// `422`: the unlock's confirmation string is not `<username>/<game display name>`.
 pub const ADMIN_CONFIRMATION_MISMATCH: &str = "admin.confirmation_mismatch";
+
+// Presence ([ADR 0075]).
+//
+// [ADR 0075]: ../../../docs/decisions/0075-presence-the-sse-feed-and-the-relay-between-replicas.md
+
+/// `503`: the replica holds [`PRESENCE_STREAMS_PER_REPLICA`](crate::PRESENCE_STREAMS_PER_REPLICA) SSE streams;
+/// `Retry-After: 30`.
+pub const PRESENCE_BUSY: &str = "presence.busy";
+/// `409`: a new live session of a user who has [`PRESENCE_MAX_LIVE_PER_USER`](crate::PRESENCE_MAX_LIVE_PER_USER)
+/// already.
+pub const PRESENCE_TOO_MANY: &str = "presence.too_many";
 
 // The codes of one batch item (`games:resolve`, `:map`, `sessions:batch`).
 
