@@ -44,6 +44,14 @@ For S2 and D2. C2 and C3 split the wire types of M8 as S2 and S3 split the serve
   rankings.
 - A tag that the server and the desktop pin.
 
+**Done.** `v0.3.0` added the modules `privacy` (the settings, the private session and its request), `presence` (the
+live session, the feed and the stream events, with their limits as constants) and `public` (users, games, profiles,
+shared stats and rankings), the error and detail codes of the social routes, and `ServerInfo.social`
+([ADR 0072](docs/decisions/0072-c2-social-wire-types-their-release-and-the-s2-routes.md)). `v0.3.1` holds the fixes of
+the S2 security review ([ADR 0079](docs/decisions/0079-s2-security-review-and-implementation-details.md)): every mode of
+the private session request refuses unknown fields, and `users.purge_due` is a new code. The server pins `v0.3.1`. Not
+tested: the desktop against these types, which comes with D2.
+
 ## C3: Wire types of pictures, SGDB images and admin tools
 
 For S3 and D2.
