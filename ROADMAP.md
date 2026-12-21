@@ -59,3 +59,11 @@ For S3 and D2.
 - The `protocol` types of profile pictures, the catalog merge and the audit log view.
 - The types of the SGDB proxy's asset and image routes. The `sgdb` client already lists assets and downloads images.
 - A tag that the server and the desktop pin.
+
+**Done.** `v0.4.0` added the modules `pictures` (the picture list, the pick request, the crop query, the sizes and the
+limits), `catalog` (the catalog page, the merge request, its preview with the folds, and its result) and `audit` (the
+entry with its users and details, the page, the queries, and the lists of actions and target types), the SGDB asset
+kinds and assets in `sgdb`, `PublicUser.avatar` and `PublicGame.sgdb_id`, the error codes of pictures and the merge, and
+`ServerInfo.pictures` ([ADR 0082](docs/decisions/0082-c3-wire-types-their-release-and-the-s3-routes.md)). The S3
+security review needed no change here ([ADR 0088](docs/decisions/0088-s3-security-review-and-implementation-details.md)).
+The server pins `v0.4.0`. Not tested: the desktop against these types, which comes with D2.
