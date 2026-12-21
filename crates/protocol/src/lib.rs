@@ -9,18 +9,22 @@
 //!
 //! The modules follow the M6 ADRs: [`oauth`] (0043), [`devices`] (0043), [`games`] (0045), [`sgdb`] (0046),
 //! [`sessions`] (0047, 0048) and [`stats`] (0048); the S1 ADRs: [`saves`] (0059 to 0062); and the S2 ADRs (0071 to
-//! 0078): [`privacy`] (0072, 0073), [`presence`] (0072, 0075) and [`public`] (0071, 0072, 0076). Everything is
-//! re-exported from the root.
+//! 0078): [`privacy`] (0072, 0073), [`presence`] (0072, 0075) and [`public`] (0071, 0072, 0076); and the S3 ADRs
+//! (0081 to 0086): [`pictures`] (0082, 0083), the asset types of [`sgdb`] (0082, 0084), [`catalog`] (0082, 0085) and
+//! [`audit`] (0082, 0086). Everything is re-exported from the root.
 //!
 //! [ADR 0059]: ../../../docs/decisions/0059-save-sync-wire-types-their-release-and-the-save-storage-flag.md
 
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
+pub mod audit;
+pub mod catalog;
 pub mod codes;
 pub mod devices;
 pub mod games;
 pub mod oauth;
+pub mod pictures;
 pub mod presence;
 pub mod privacy;
 pub mod public;
@@ -31,9 +35,12 @@ pub mod sgdb;
 pub mod stats;
 mod wire_time;
 
+pub use audit::*;
+pub use catalog::*;
 pub use devices::*;
 pub use games::*;
 pub use oauth::*;
+pub use pictures::*;
 pub use presence::*;
 pub use privacy::*;
 pub use public::*;
@@ -122,6 +129,13 @@ pub struct ServerInfo {
     /// [ADR 0072]: ../../../docs/decisions/0072-c2-social-wire-types-their-release-and-the-s2-routes.md
     #[serde(default)]
     pub social: bool,
+    /// Whether the server has profile pictures, the SGDB asset and image routes, the catalog merge and the audit log
+    /// view. An S3 server always sends `true`. An older server does not send it and reads as `false`; a desktop then
+    /// skips the picture sync ([ADR 0082]).
+    ///
+    /// [ADR 0082]: ../../../docs/decisions/0082-c3-wire-types-their-release-and-the-s3-routes.md
+    #[serde(default)]
+    pub pictures: bool,
 }
 
 #[cfg(test)]
@@ -159,6 +173,7 @@ mod tests {
         assert_eq!(info.api_version, 0);
         assert!(!info.save_storage);
         assert!(!info.social);
+        assert!(!info.pictures);
 
         let mut m6 = m5;
         m6["api_version"] = serde_json::json!(API_VERSION);
@@ -176,6 +191,12 @@ mod tests {
         s2["social"] = serde_json::json!(true);
         let info: ServerInfo = serde_json::from_value(s2.clone()).unwrap();
         assert!(info.social);
-        assert_eq!(serde_json::to_value(&info).unwrap(), s2);
+        assert!(!info.pictures, "an S2 server has no pictures");
+
+        let mut s3 = s2;
+        s3["pictures"] = serde_json::json!(true);
+        let info: ServerInfo = serde_json::from_value(s3.clone()).unwrap();
+        assert!(info.pictures);
+        assert_eq!(serde_json::to_value(&info).unwrap(), s3);
     }
 }

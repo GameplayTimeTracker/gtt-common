@@ -176,18 +176,30 @@ mod tests {
                 id: uuid(1),
                 username: "peti".to_owned(),
                 display_name: Some("Peti".to_owned()),
+                avatar: Some(uuid(8)),
             },
             game: PublicGame {
                 game_id: uuid(2),
                 name: "Celeste".to_owned(),
                 verified: false,
+                sgdb_id: None,
             },
             started_at: t("2026-12-20T10:00:00Z"),
         };
         let entry_json = json!({
             "id": uuid(7).to_string(),
-            "user": { "id": uuid(1).to_string(), "username": "peti", "display_name": "Peti" },
-            "game": { "game_id": uuid(2).to_string(), "name": "Celeste", "verified": false },
+            "user": {
+                "id": uuid(1).to_string(),
+                "username": "peti",
+                "display_name": "Peti",
+                "avatar": uuid(8).to_string(),
+            },
+            "game": {
+                "game_id": uuid(2).to_string(),
+                "name": "Celeste",
+                "verified": false,
+                "sgdb_id": null,
+            },
             "started_at": "2026-12-20T10:00:00.000Z",
         });
         assert_eq!(serde_json::to_value(&entry).unwrap(), entry_json);

@@ -38,6 +38,13 @@ pub struct PublicUser {
     pub username: String,
     /// `null` when the user has not set one; the web UI shows the username then.
     pub display_name: Option<String>,
+    /// The ID of the user's current profile picture, for `GET /api/v1/pictures/{avatar}/{size}`; `null` without one
+    /// (the web UI shows the initials then). Every logged-in user sees it, whatever the user's privacy settings
+    /// ([ADR 0081], [ADR 0082]).
+    ///
+    /// [ADR 0081]: ../../../docs/decisions/0081-s3-owner-decisions-the-fold-sgdb-images-profile-pictures-avatars-and-the-audit-log-view.md
+    /// [ADR 0082]: ../../../docs/decisions/0082-c3-wire-types-their-release-and-the-s3-routes.md
+    pub avatar: Option<Uuid>,
 }
 
 /// A game as other users see it: always an identified game ([ADR 0071]).
@@ -53,6 +60,12 @@ pub struct PublicGame {
     pub name: String,
     /// Whether the catalog row is verified. Only verified games have shared stats and per-game rankings.
     pub verified: bool,
+    /// The catalog game's SGDB ID, for its icon or hero through the SGDB proxy; `null` for a game without one. At most
+    /// [`MAX_SGDB_ID`](crate::MAX_SGDB_ID) ([ADR 0082]).
+    ///
+    /// [ADR 0082]: ../../../docs/decisions/0082-c3-wire-types-their-release-and-the-s3-routes.md
+    #[specta(type = Option<u32>)]
+    pub sgdb_id: Option<u64>,
 }
 
 /// Public seconds in one window.
@@ -261,6 +274,7 @@ mod tests {
             id: uuid(1),
             username: "peti".to_owned(),
             display_name: None,
+            avatar: None,
         }
     }
 
@@ -269,6 +283,7 @@ mod tests {
             game_id: uuid(2),
             name: "Celeste".to_owned(),
             verified: true,
+            sgdb_id: Some(2_590),
         }
     }
 
@@ -285,6 +300,7 @@ mod tests {
         let profile = PublicProfile {
             user: PublicUser {
                 display_name: Some("Peti".to_owned()),
+                avatar: Some(uuid(8)),
                 ..user()
             },
             member_since: t("2026-01-02T03:04:05Z"),
@@ -304,24 +320,30 @@ mod tests {
                     game_id: uuid(3),
                     name: "my own name".to_owned(),
                     verified: false,
+                    sgdb_id: None,
                 },
                 week: period(60, 0),
                 all_time: period(60, 600),
             }],
         };
         let value = json!({
-            "user": { "id": uuid(1).to_string(), "username": "peti", "display_name": "Peti" },
+            "user": {
+                "id": uuid(1).to_string(),
+                "username": "peti",
+                "display_name": "Peti",
+                "avatar": uuid(8).to_string(),
+            },
             "member_since": "2026-01-02T03:04:05.000Z",
             "visible_to_others": true,
             "now_playing": [{
                 "id": uuid(7).to_string(),
-                "user": { "id": uuid(1).to_string(), "username": "peti", "display_name": null },
-                "game": { "game_id": uuid(2).to_string(), "name": "Celeste", "verified": true },
+                "user": { "id": uuid(1).to_string(), "username": "peti", "display_name": null, "avatar": null },
+                "game": { "game_id": uuid(2).to_string(), "name": "Celeste", "verified": true, "sgdb_id": 2_590 },
                 "started_at": "2026-12-20T10:00:00.000Z",
             }],
             "totals": { "week": period_json(3600, 0), "all_time": period_json(7200, 600) },
             "games": [{
-                "game": { "game_id": uuid(3).to_string(), "name": "my own name", "verified": false },
+                "game": { "game_id": uuid(3).to_string(), "name": "my own name", "verified": false, "sgdb_id": null },
                 "week": period_json(60, 0),
                 "all_time": period_json(60, 600),
             }],
@@ -345,7 +367,7 @@ mod tests {
             },
         };
         let value = json!({
-            "game": { "game_id": uuid(2).to_string(), "name": "Celeste", "verified": true },
+            "game": { "game_id": uuid(2).to_string(), "name": "Celeste", "verified": true, "sgdb_id": 2_590 },
             "week": {
                 "players": 2,
                 "total_seconds": 120,
@@ -434,7 +456,7 @@ mod tests {
         let entry_json = |rank, username: &str, tracked| {
             json!({
                 "rank": rank,
-                "user": { "id": uuid(1).to_string(), "username": username, "display_name": null },
+                "user": { "id": uuid(1).to_string(), "username": username, "display_name": null, "avatar": null },
                 "total_seconds": tracked,
                 "sources": { "tracked": tracked, "manual": 0, "imported": 0, "offset": 0 },
             })
@@ -452,7 +474,7 @@ mod tests {
         let value = json!({
             "window": "week",
             "by": "total",
-            "game": { "game_id": uuid(2).to_string(), "name": "Celeste", "verified": true },
+            "game": { "game_id": uuid(2).to_string(), "name": "Celeste", "verified": true, "sgdb_id": 2_590 },
             "from_day": "2026-12-14",
             "to_day": "2026-12-20",
             "computed_at": "2026-12-20T12:00:00.000Z",

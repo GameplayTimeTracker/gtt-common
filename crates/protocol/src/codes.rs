@@ -134,6 +134,23 @@ pub const PRESENCE_BUSY: &str = "presence.busy";
 /// already.
 pub const PRESENCE_TOO_MANY: &str = "presence.too_many";
 
+// Profile pictures and the catalog merge ([ADR 0082]).
+//
+// [ADR 0082]: ../../../docs/decisions/0082-c3-wire-types-their-release-and-the-s3-routes.md
+
+/// `415`: a `Content-Type` that is not one of [`PICTURE_MIME_TYPES`](crate::PICTURE_MIME_TYPES), or bytes that are
+/// not the declared format (an AVIF or GIF, say).
+pub const PICTURES_UNSUPPORTED_TYPE: &str = "pictures.unsupported_type";
+/// `422`: the image does not decode, a side is over [`PICTURE_MAX_SIDE`](crate::PICTURE_MAX_SIDE) or is 0, the SVG
+/// breaks a limit or declares a DOCTYPE, or the conversion took too long.
+pub const PICTURES_INVALID: &str = "pictures.invalid";
+/// `503`: no conversion slot within 10 s; `Retry-After: 5`.
+pub const PICTURES_BUSY: &str = "pictures.busy";
+/// `409`: a merge of a catalog game into itself.
+pub const CATALOG_SAME_GAME: &str = "catalog.same_game";
+/// `409`: the source or the target of a merge was merged already.
+pub const CATALOG_ALREADY_MERGED: &str = "catalog.already_merged";
+
 // The codes of one batch item (`games:resolve`, `:map`, `sessions:batch`).
 
 /// SGDB does not know the ID.
