@@ -67,3 +67,17 @@ kinds and assets in `sgdb`, `PublicUser.avatar` and `PublicGame.sgdb_id`, the er
 `ServerInfo.pictures` ([ADR 0082](docs/decisions/0082-c3-wire-types-their-release-and-the-s3-routes.md)). The S3
 security review needed no change here ([ADR 0088](docs/decisions/0088-s3-security-review-and-implementation-details.md)).
 The server pins `v0.4.0`. Not tested: the desktop against these types, which comes with D2.
+
+## C4: Stats over long ranges
+
+For S5 ([ADR 0096](docs/decisions/0096-theme-sync-and-the-web-theme-editor-are-d5-and-the-releases-come-last.md) § 2).
+
+- The wire types of `GET /api/v1/stats/daily` for ranges of several years, in place of the limit of 366 days.
+- A tag that the server pins.
+
+## C5: Wire types of theme and palette sync
+
+For S6 and D5 ([ADR 0096](docs/decisions/0096-theme-sync-and-the-web-theme-editor-are-d5-and-the-releases-come-last.md) § 3).
+
+- The `protocol` types of the user's themes, the theme in use and the chart palettes, with their limits and error codes.
+- A tag that the server and the desktop pin.
