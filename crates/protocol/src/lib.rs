@@ -11,7 +11,8 @@
 //! [`sessions`] (0047, 0048) and [`stats`] (0048); the S1 ADRs: [`saves`] (0059 to 0062); and the S2 ADRs (0071 to
 //! 0078): [`privacy`] (0072, 0073), [`presence`] (0072, 0075) and [`public`] (0071, 0072, 0076); and the S3 ADRs
 //! (0081 to 0086): [`pictures`] (0082, 0083), the asset types of [`sgdb`] (0082, 0084), [`catalog`] (0082, 0085) and
-//! [`audit`] (0082, 0086). Everything is re-exported from the root.
+//! [`audit`] (0082, 0086); and the answer of the daily stats in [`stats`] (0098). Everything is re-exported from the
+//! root.
 //!
 //! [ADR 0059]: ../../../docs/decisions/0059-save-sync-wire-types-their-release-and-the-save-storage-flag.md
 
