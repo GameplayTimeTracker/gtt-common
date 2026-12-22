@@ -75,6 +75,12 @@ For S5 ([ADR 0096](docs/decisions/0096-theme-sync-and-the-web-theme-editor-are-d
 - The wire types of `GET /api/v1/stats/daily` for ranges of several years, in place of the limit of 366 days.
 - A tag that the server pins.
 
+**Done.** `v0.5.0` replaced the daily stats types in `stats`: the query with `unit` and `week_start`, the answer with
+the ranked games and the buckets, and the limits `STATS_MAX_DAYS`, `STATS_MAX_BUCKETS` and `STATS_TOP_GAMES`
+([ADR 0098](docs/decisions/0098-stats-over-long-ranges-buckets-and-the-split-per-game.md)). The security review of D4
+needed no change here ([ADR 0102](docs/decisions/0102-d4-security-review-and-implementation-details.md)). The server
+pins `v0.5.0`. Not tested: the desktop against these types; it does not read this route.
+
 ## C5: Wire types of theme and palette sync
 
 For S6 and D5 ([ADR 0096](docs/decisions/0096-theme-sync-and-the-web-theme-editor-are-d5-and-the-releases-come-last.md) § 3).
